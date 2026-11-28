@@ -6,11 +6,6 @@ on:
   schedule:
     - cron: "0 0 * * *"
   workflow_dispatch:
-    inputs:
-      sdk_commit:
-        description: Optional PyFlumeNG commit SHA for pre-release testing
-        required: false
-        type: string
 
 permissions: {}
 
@@ -45,18 +40,9 @@ jobs:
       - name: Install test dependencies
         env:
           HA_VERSION: ${{ matrix.home-assistant }}
-          SDK_COMMIT: ${{ inputs.sdk_commit }}
         run: |
           requirement=$(python -c 'import json; print(json.load(open("custom_components/flume_ng/manifest.json"))["requirements"][0])')
-          sdk_requirement="$requirement"
-          if [ -n "$SDK_COMMIT" ]; then
-            if ! [[ "$SDK_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "Expected a full PyFlumeNG commit SHA" >&2
-              exit 1
-            fi
-            sdk_requirement="PyFlumeNG @ git+https://github.com/BookCatKid/PyFlumeNG.git@$SDK_COMMIT"
-          fi
-          python -m pip install "homeassistant==$HA_VERSION" "$sdk_requirement" pytest pytest-asyncio requests-mock
+          python -m pip install "homeassistant==$HA_VERSION" "$requirement" pytest pytest-asyncio requests-mock
           python -c 'import sys; from importlib.metadata import version; assert sys.argv[1] == "PyFlumeNG==" + version("PyFlumeNG")' "$requirement"
       - name: Run regression tests
         run: python -m pytest -q -o asyncio_default_fixture_loop_scope=function

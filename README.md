@@ -44,8 +44,8 @@ Existing HACS installs of Flume NG migrate to Marketplace when you upgrade. You 
 
 ### Home Assistant 2026.8 through 2026.10
 
-1. Open **HACS** and select **Custom repositories** from the menu.
-2. Add `https://github.com/BookCatKid/home-assistant-flume-ng` as an **Integration** repository.
+1. Open **HACS** and search for **Flume NG**.
+2. If it is not listed, open **Custom repositories** from the HACS menu and add `https://github.com/BookCatKid/home-assistant-flume-ng` as an **Integration** repository.
 3. Install **Flume NG** and restart Home Assistant.
 4. Go to **Settings → Devices & services → Add integration** and select **Flume NG**.
 
