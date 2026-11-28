@@ -5,7 +5,13 @@ from dataclasses import dataclass
 import logging
 from typing import Any, override
 
-from pyflumeng import FlumeAuth, FlumeClient, FlumeHTTPError, FlumePortalAuth
+from pyflumeng import (
+    FlumeAuth,
+    FlumeAuthError,
+    FlumeClient,
+    FlumeHTTPError,
+    FlumePortalAuth,
+)
 from requests import Session
 from requests.exceptions import RequestException
 import voluptuous as vol
@@ -19,6 +25,11 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 from .const import (
     AUTH_TYPE_PERSONAL,
@@ -44,16 +55,22 @@ AUTH_TYPE_SCHEMA = vol.Schema(
 PORTAL_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_USERNAME): str,
-        vol.Required(CONF_PASSWORD): str,
+        vol.Required(CONF_PASSWORD): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        ),
     }
 )
 
 PERSONAL_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_USERNAME): str,
-        vol.Required(CONF_PASSWORD): str,
+        vol.Required(CONF_PASSWORD): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        ),
         vol.Required(CONF_CLIENT_ID): str,
-        vol.Required(CONF_CLIENT_SECRET): str,
+        vol.Required(CONF_CLIENT_SECRET): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        ),
     }
 )
 
@@ -102,6 +119,8 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> Validatio
         raise
     except RequestException as err:
         raise CannotConnect from err
+    except FlumeAuthError as err:
+        raise InvalidAuth from err
     except FlumeHTTPError as err:
         if err.status_code in (401, 403):
             raise InvalidAuth from err
@@ -172,7 +191,7 @@ class FlumeConfigFlow(ConfigFlow, domain=DOMAIN):
             except CannotConnect:
                 errors["base"] = "cannot_connect"
             except InvalidAuth:
-                errors[CONF_PASSWORD] = "invalid_auth"
+                errors["base"] = "invalid_auth"
             else:
                 entry_data = data
                 if info.token is not None:
@@ -207,19 +226,26 @@ class FlumeConfigFlow(ConfigFlow, domain=DOMAIN):
         if auth_type == AUTH_TYPE_PERSONAL:
             schema = vol.Schema(
                 {
-                    vol.Required(CONF_PASSWORD): str,
+                    vol.Required(CONF_PASSWORD): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                    ),
                     vol.Required(
                         CONF_CLIENT_ID,
                         default=existing_entry.data.get(CONF_CLIENT_ID, ""),
                     ): str,
-                    vol.Required(
-                        CONF_CLIENT_SECRET,
-                        default=existing_entry.data.get(CONF_CLIENT_SECRET, ""),
-                    ): str,
+                    vol.Required(CONF_CLIENT_SECRET): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                    ),
                 }
             )
         else:
-            schema = vol.Schema({vol.Required(CONF_PASSWORD): str})
+            schema = vol.Schema(
+                {
+                    vol.Required(CONF_PASSWORD): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                    )
+                }
+            )
 
         if user_input is not None:
             new_data = {
@@ -233,7 +259,7 @@ class FlumeConfigFlow(ConfigFlow, domain=DOMAIN):
             except CannotConnect:
                 errors["base"] = "cannot_connect"
             except InvalidAuth:
-                errors[CONF_PASSWORD] = "invalid_auth"
+                errors["base"] = "invalid_auth"
             else:
                 if info.token is not None:
                     new_data[CONF_TOKEN] = info.token
