@@ -1,10 +1,11 @@
 """Regression tests for credential forms and sensitive subscription actions."""
 
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import probatio
 import pytest
+from homeassistant.config_entries import ConfigEntries, ConfigEntry
 from homeassistant.const import (
     CONF_CLIENT_ID,
     CONF_CLIENT_SECRET,
@@ -21,6 +22,7 @@ from custom_components.flume_ng.const import (
     AUTH_TYPE_PERSONAL,
     AUTH_TYPE_PORTAL,
     CONF_AUTH_TYPE,
+    CONF_TOKEN,
     DOMAIN,
 )
 
@@ -60,20 +62,35 @@ def test_initial_credentials(schema, secrets):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("auth_type", [AUTH_TYPE_PORTAL, AUTH_TYPE_PERSONAL, None])
-async def test_reauth_credentials(auth_type):
+async def test_reauth_credentials(tmp_path, auth_type):
     data = {CONF_USERNAME: "test@example.invalid", CONF_PASSWORD: "old-password"}
     if auth_type is not None:
         data[CONF_AUTH_TYPE] = auth_type
     if auth_type != AUTH_TYPE_PORTAL:
         data.update({CONF_CLIENT_ID: "client", CONF_CLIENT_SECRET: "old-secret"})
+    data[CONF_TOKEN] = {"access_token": "old-token"}
+    hass = HomeAssistant(str(tmp_path))
+    hass.config_entries = ConfigEntries(hass, {})
+    entry = ConfigEntry(
+        data=data,
+        discovery_keys=MappingProxyType({}),
+        domain=DOMAIN,
+        minor_version=1,
+        options={},
+        source="user",
+        subentries_data=None,
+        title="Flume",
+        unique_id=data[CONF_USERNAME],
+        version=2,
+    )
+    with patch.object(hass.config_entries, "async_setup", AsyncMock()):
+        await hass.config_entries.async_add(entry)
     flow = config_flow.FlumeConfigFlow()
+    flow.hass = hass
     flow.flow_id = "test-flow"
     flow.handler = DOMAIN
     flow.context = {"source": "reauth", "unique_id": data[CONF_USERNAME]}
-    with patch.object(
-        flow, "async_set_unique_id", AsyncMock(return_value=SimpleNamespace(data=data))
-    ):
-        result = await flow.async_step_reauth(data)
+    result = await flow.async_step_reauth(data)
     fields = _fields(result["data_schema"])
     _assert_password(fields[CONF_PASSWORD])
     submitted = {CONF_PASSWORD: "new-password"}
@@ -87,6 +104,68 @@ async def test_reauth_credentials(auth_type):
     assert result["data_schema"](submitted) == submitted
     assert "old-secret" not in repr(fields)
     assert "old-password" not in repr(fields)
+
+    expected = {**data, **submitted, CONF_AUTH_TYPE: auth_type or AUTH_TYPE_PERSONAL}
+    expected.pop(CONF_TOKEN)
+    with (
+        patch.object(
+            config_flow,
+            "validate_input",
+            AsyncMock(side_effect=config_flow.InvalidAuth),
+        ) as validate,
+        patch.object(hass.config_entries, "async_reload", AsyncMock()) as reload,
+    ):
+        result = await flow.async_step_reauth_confirm(submitted)
+        validate.assert_awaited_once_with(hass, expected)
+        assert result["errors"] == {"base": "invalid_auth"}
+        assert entry.data == data
+        reload.assert_not_awaited()
+
+    token = {"access_token": "new-token"}
+
+    async def validate_credentials(hass_arg, credentials):
+        assert hass_arg is hass
+        assert credentials == expected
+        return config_flow.ValidationResult(entry.title, token)
+
+    with (
+        patch.object(
+            config_flow,
+            "validate_input",
+            AsyncMock(side_effect=validate_credentials),
+        ) as validate,
+        patch.object(hass.config_entries, "async_reload", AsyncMock()) as reload,
+    ):
+        result = await flow.async_step_reauth_confirm(submitted)
+        validate.assert_awaited_once()
+        assert result["reason"] == "reauth_successful"
+        assert entry.data == {**expected, CONF_TOKEN: token}
+        reload.assert_awaited_once_with(entry.entry_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("auth_type", [AUTH_TYPE_PORTAL, AUTH_TYPE_PERSONAL])
+async def test_setup_invalid_auth(tmp_path, auth_type):
+    hass = HomeAssistant(str(tmp_path))
+    hass.config_entries = ConfigEntries(hass, {})
+    flow = config_flow.FlumeConfigFlow()
+    flow.hass = hass
+    flow.flow_id = "test-flow"
+    flow.handler = DOMAIN
+    flow.context = {"source": "user"}
+    submitted = {CONF_USERNAME: "test@example.invalid", CONF_PASSWORD: "password"}
+    if auth_type == AUTH_TYPE_PERSONAL:
+        submitted.update({CONF_CLIENT_ID: "client", CONF_CLIENT_SECRET: "secret"})
+    step = (
+        flow.async_step_personal
+        if auth_type == AUTH_TYPE_PERSONAL
+        else flow.async_step_portal
+    )
+    with patch.object(
+        config_flow, "validate_input", AsyncMock(side_effect=config_flow.InvalidAuth)
+    ):
+        result = await step(submitted)
+    assert result["errors"] == {"base": "invalid_auth"}
 
 
 @pytest.mark.asyncio

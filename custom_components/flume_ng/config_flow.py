@@ -183,7 +183,7 @@ class FlumeConfigFlow(ConfigFlow, domain=DOMAIN):
             except CannotConnect:
                 errors["base"] = "cannot_connect"
             except InvalidAuth:
-                errors[CONF_PASSWORD] = "invalid_auth"
+                errors["base"] = "invalid_auth"
             else:
                 entry_data = data
                 if info.token is not None:
@@ -251,7 +251,7 @@ class FlumeConfigFlow(ConfigFlow, domain=DOMAIN):
             except CannotConnect:
                 errors["base"] = "cannot_connect"
             except InvalidAuth:
-                errors[CONF_PASSWORD] = "invalid_auth"
+                errors["base"] = "invalid_auth"
             else:
                 if info.token is not None:
                     new_data[CONF_TOKEN] = info.token
