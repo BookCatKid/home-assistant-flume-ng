@@ -45,7 +45,13 @@ jobs:
       - name: Install test dependencies
         env:
           HA_VERSION: ${{ matrix.home-assistant }}
-          SDK_COMMIT: ${{ inputs.sdk_commit }}
+          # Temporary until PyFlumeNG 0.12.1 is published. Only PR #4 and its
+          # branch use the unreleased commit; main and manual runs use PyPI.
+          SDK_COMMIT: >-
+            ${{ inputs.sdk_commit ||
+                (((github.event_name == 'pull_request' && github.event.pull_request.number == 4) ||
+                  (github.event_name == 'push' && github.ref == 'refs/heads/fix/hacs-review-credentials')) &&
+                 '7630d5c435955156d7bd9986db02caeb8d9df33a') || '' }}
         run: |
           requirement=$(python -c 'import json; print(json.load(open("custom_components/flume_ng/manifest.json"))["requirements"][0])')
           sdk_requirement="$requirement"
