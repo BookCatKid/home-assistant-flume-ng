@@ -13,7 +13,7 @@
     "pyflumeng"
   ],
   "requirements": [
-    "PyFlumeNG==0.12.0"
+    "PyFlumeNG==0.12.1"
   ],
   "version": "0.12.0"
 }

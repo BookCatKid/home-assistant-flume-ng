@@ -5,7 +5,13 @@ from dataclasses import dataclass
 import logging
 from typing import Any, override
 
-from pyflumeng import FlumeAuth, FlumeClient, FlumeHTTPError, FlumePortalAuth
+from pyflumeng import (
+    FlumeAuth,
+    FlumeAuthError,
+    FlumeClient,
+    FlumeHTTPError,
+    FlumePortalAuth,
+)
 from requests import Session
 from requests.exceptions import RequestException
 import voluptuous as vol
@@ -113,6 +119,8 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> Validatio
         raise
     except RequestException as err:
         raise CannotConnect from err
+    except FlumeAuthError as err:
+        raise InvalidAuth from err
     except FlumeHTTPError as err:
         if err.status_code in (401, 403):
             raise InvalidAuth from err

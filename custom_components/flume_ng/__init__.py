@@ -2,7 +2,14 @@
 
 from collections.abc import Mapping
 
-from pyflumeng import Device, FlumeAuth, FlumeClient, FlumeHTTPError, FlumePortalAuth
+from pyflumeng import (
+    Device,
+    FlumeAuth,
+    FlumeAuthError,
+    FlumeClient,
+    FlumeHTTPError,
+    FlumePortalAuth,
+)
 from requests import Session
 from requests.exceptions import RequestException
 
@@ -78,6 +85,9 @@ def _setup_entry(
     except RequestException as ex:
         http_session.close()
         raise ConfigEntryNotReady from ex
+    except FlumeAuthError as ex:
+        http_session.close()
+        raise ConfigEntryAuthFailed from ex
     except FlumeHTTPError as ex:
         http_session.close()
         if ex.status_code in (401, 403):

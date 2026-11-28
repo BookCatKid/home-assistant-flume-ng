@@ -3,7 +3,6 @@
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-import probatio
 import pytest
 from homeassistant.config_entries import ConfigEntries, ConfigEntry
 from homeassistant.const import (
@@ -28,12 +27,16 @@ from custom_components.flume_ng.const import (
 
 
 def _fields(schema):
-    return {
-        field["name"]: field
-        for field in probatio.to_field_list(
+    """Use the same serializer as the installed Home Assistant version."""
+    if hasattr(cv, "probatio"):
+        fields = cv.probatio.to_field_list(
             schema, custom_serializer=cv.custom_serializer
         )
-    }
+    else:
+        fields = cv.voluptuous_serialize.convert(
+            schema, custom_serializer=cv.custom_serializer
+        )
+    return {field["name"]: field for field in fields}
 
 
 def _assert_password(field):
@@ -222,3 +225,52 @@ async def test_subscription_actions_require_admin(tmp_path, action):
         )
         assert response[key][0]["contact_name"] == "Example contact"
         fetch.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("auth_type", [AUTH_TYPE_PORTAL, AUTH_TYPE_PERSONAL])
+@pytest.mark.parametrize("status", [401, 403, 503])
+async def test_validate_input_auth_failure(tmp_path, requests_mock, auth_type, status):
+    """Exercise the SDK auth response and the HA config-flow exception boundary."""
+    from pyflumeng import constants
+
+    hass = HomeAssistant(str(tmp_path))
+    data = {
+        CONF_AUTH_TYPE: auth_type,
+        CONF_USERNAME: "test@example.invalid",
+        CONF_PASSWORD: "password",
+    }
+    if auth_type == AUTH_TYPE_PORTAL:
+        requests_mock.get(constants.PORTAL_API_URL + "/account/login", text="<form />")
+        requests_mock.post(
+            constants.PORTAL_OAUTH_AUTHORIZE_URL, status_code=status, text="<html />"
+        )
+    else:
+        data.update({CONF_CLIENT_ID: "client", CONF_CLIENT_SECRET: "secret"})
+        requests_mock.post(constants.URL_OAUTH_TOKEN, status_code=status, json={})
+    expected = (
+        config_flow.InvalidAuth if status in (401, 403) else config_flow.CannotConnect
+    )
+    with pytest.raises(expected):
+        await config_flow.validate_input(hass, data)
+
+
+@pytest.mark.parametrize("status", [401, 403, 503])
+def test_setup_entry_auth_failure(requests_mock, status):
+    """Existing entries must trigger reauth only when credentials are rejected."""
+    from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+    from pyflumeng import constants
+
+    from custom_components.flume_ng import _setup_entry
+
+    data = {
+        CONF_AUTH_TYPE: AUTH_TYPE_PERSONAL,
+        CONF_USERNAME: "test@example.invalid",
+        CONF_PASSWORD: "password",
+        CONF_CLIENT_ID: "client",
+        CONF_CLIENT_SECRET: "secret",
+    }
+    requests_mock.post(constants.URL_OAUTH_TOKEN, status_code=status, json={})
+    expected = ConfigEntryAuthFailed if status in (401, 403) else ConfigEntryNotReady
+    with pytest.raises(expected):
+        _setup_entry(SimpleNamespace(data=data))
