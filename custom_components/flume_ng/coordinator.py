@@ -11,6 +11,7 @@ from pyflumeng import (
     DoNotAlertSchedule,
     FlumeAuth,
     FlumeAuthError,
+    FlumeHTTPError,
     FlumeClient,
     FlumeData,
     FlumeError,
@@ -48,6 +49,12 @@ from .const import (
     USAGE_BREAKDOWN_SCAN_INTERVAL,
 )
 from .util import async_persist_auth_token
+
+
+def _requires_reauth(error: Exception) -> bool:
+    return isinstance(error, FlumeAuthError) or (
+        isinstance(error, FlumeHTTPError) and error.status_code in (401, 403)
+    )
 
 
 def portal_fast_polling_enabled(client: FlumeClient) -> bool:
@@ -117,9 +124,9 @@ class FlumeDeviceDataUpdateCoordinator(DataUpdateCoordinator[None]):
         """Get the latest data from the Flume."""
         try:
             await self.hass.async_add_executor_job(self.flume_device.update_force)
-        except FlumeAuthError as ex:
-            raise ConfigEntryAuthFailed from ex
         except Exception as ex:
+            if _requires_reauth(ex):
+                raise ConfigEntryAuthFailed from ex
             raise UpdateFailed(f"Error communicating with flume API: {ex}") from ex
         async_persist_auth_token(self.hass, self.config_entry)
         LOGGER.debug(
@@ -177,9 +184,9 @@ class FlumeDeviceConnectionUpdateCoordinator(DataUpdateCoordinator[None]):
         """Update the device list."""
         try:
             await self.hass.async_add_executor_job(self._update_device_status)
-        except FlumeAuthError as ex:
-            raise ConfigEntryAuthFailed from ex
         except Exception as ex:
+            if _requires_reauth(ex):
+                raise ConfigEntryAuthFailed from ex
             raise UpdateFailed(f"Error communicating with flume API: {ex}") from ex
         async_persist_auth_token(self.hass, self.config_entry)
 
@@ -266,9 +273,9 @@ class FlumeNotificationDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
         try:
             usage_detail = self.client.get_notification_usage_detail(notification)
-        except FlumeAuthError:
-            raise
-        except (FlumeError, RequestException):
+        except (FlumeError, RequestException) as ex:
+            if _requires_reauth(ex):
+                raise
             LOGGER.debug(
                 "Unable to enrich Flume notification %s with usage query data",
                 notification.id,
@@ -292,9 +299,9 @@ class FlumeNotificationDataUpdateCoordinator(DataUpdateCoordinator[None]):
             notifications = await self.hass.async_add_executor_job(
                 self._fetch_notifications
             )
-        except FlumeAuthError as ex:
-            raise ConfigEntryAuthFailed from ex
         except Exception as ex:
+            if _requires_reauth(ex):
+                raise ConfigEntryAuthFailed from ex
             raise UpdateFailed(f"Error communicating with flume API: {ex}") from ex
 
         current_by_id = {
@@ -319,8 +326,10 @@ class FlumeNotificationDataUpdateCoordinator(DataUpdateCoordinator[None]):
                         for notification in self.new_notifications
                     ]
                 )
-            except FlumeAuthError as ex:
-                raise ConfigEntryAuthFailed from ex
+            except (FlumeAuthError, FlumeHTTPError) as ex:
+                if _requires_reauth(ex):
+                    raise ConfigEntryAuthFailed from ex
+                raise
             self._seen_notification_ids.update(current_by_id)
 
         self.notifications = notifications
@@ -376,9 +385,9 @@ class FlumeCurrentFlowDataUpdateCoordinator(DataUpdateCoordinator[CurrentFlow | 
             current_flow = await self.hass.async_add_executor_job(
                 self.client.get_current_flow, self.device_id
             )
-        except FlumeAuthError as ex:
-            raise ConfigEntryAuthFailed from ex
         except Exception as ex:
+            if _requires_reauth(ex):
+                raise ConfigEntryAuthFailed from ex
             raise UpdateFailed(f"Error communicating with flume API: {ex}") from ex
         self.update_interval = (
             PORTAL_CURRENT_FLOW_SCAN_INTERVAL
@@ -478,12 +487,17 @@ class FlumePortalDeviceDataUpdateCoordinator(
             subscription = self.data.subscriptions.get(subscription_id)
             if subscription is None or subscription.id is None:
                 raise ValueError("Flume notification subscription is no longer available")
-            await self.hass.async_add_executor_job(
-                self.client.set_subscription_notification_preference,
-                subscription.id,
-                notification_type,
-                active,
-            )
+            try:
+                await self.hass.async_add_executor_job(
+                    self.client.set_subscription_notification_preference,
+                    subscription.id,
+                    notification_type,
+                    active,
+                )
+            except (FlumeAuthError, FlumeHTTPError) as ex:
+                if _requires_reauth(ex):
+                    raise ConfigEntryAuthFailed from ex
+                raise
             await self.async_refresh()
 
     @override
@@ -491,9 +505,9 @@ class FlumePortalDeviceDataUpdateCoordinator(
         """Fetch the latest portal settings."""
         try:
             data = await self.hass.async_add_executor_job(self._update_data)
-        except FlumeAuthError as ex:
-            raise ConfigEntryAuthFailed from ex
         except Exception as ex:
+            if _requires_reauth(ex):
+                raise ConfigEntryAuthFailed from ex
             raise UpdateFailed(f"Error communicating with flume API: {ex}") from ex
         self.update_interval = (
             PORTAL_SETTINGS_SCAN_INTERVAL
@@ -550,9 +564,9 @@ class FlumeUsageBreakdownDataUpdateCoordinator(DataUpdateCoordinator[UsageBreakd
         """Fetch the latest usage breakdown."""
         try:
             data = await self.hass.async_add_executor_job(self._update_data)
-        except FlumeAuthError as ex:
-            raise ConfigEntryAuthFailed from ex
         except Exception as ex:
+            if _requires_reauth(ex):
+                raise ConfigEntryAuthFailed from ex
             raise UpdateFailed(f"Error communicating with flume API: {ex}") from ex
         self.update_interval = (
             USAGE_BREAKDOWN_SCAN_INTERVAL
