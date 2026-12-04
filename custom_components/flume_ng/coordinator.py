@@ -312,7 +312,6 @@ class FlumeNotificationDataUpdateCoordinator(DataUpdateCoordinator[None]):
                 for notification_id, notification in current_by_id.items()
                 if notification_id not in self._seen_notification_ids
             ]
-            self._seen_notification_ids.update(current_by_id)
             try:
                 self.new_notification_payloads = await self.hass.async_add_executor_job(
                     lambda: [
@@ -322,6 +321,7 @@ class FlumeNotificationDataUpdateCoordinator(DataUpdateCoordinator[None]):
                 )
             except FlumeAuthError as ex:
                 raise ConfigEntryAuthFailed from ex
+            self._seen_notification_ids.update(current_by_id)
 
         self.notifications = notifications
         self._update_active_notifications()

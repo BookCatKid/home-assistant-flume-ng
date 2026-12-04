@@ -60,6 +60,7 @@ async def test_notification_enrichment_failure_requires_reauthentication():
         await coordinator._async_update_data()
 
     assert raised.value.__cause__ is failure
+    assert coordinator._seen_notification_ids == set()
 
 
 def test_notification_detail_does_not_hide_authentication_failure():
